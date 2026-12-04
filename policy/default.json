@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "name": "default",
+  "detectors": { "enable": ["*"] },
+  "min_confidence": 0.5,
+  "default_action": "allow",
+  "rules": [
+    {
+      "id": "block-secrets-to-ai-and-uploads",
+      "description": "Credentials never leave through AI prompts, agent tool calls, uploads or pastes.",
+      "when": {
+        "detectors": ["category:secret"],
+        "channels": ["prompt", "tool_call", "upload", "paste", "message", "email"],
+        "min_confidence": 0.7
+      },
+      "action": "block"
+    },
+    {
+      "id": "redact-cards",
+      "description": "Payment card numbers are masked everywhere, keeping the last four digits.",
+      "when": { "detectors": ["category:pci"] },
+      "action": "redact",
+      "mask": "partial"
+    },
+    {
+      "id": "redact-gov-ids-and-bank-details",
+      "description": "Government IDs and bank details are masked everywhere.",
+      "when": { "detectors": ["category:gov_id", "category:financial"] },
+      "action": "redact",
+      "mask": "full"
+    },
+    {
+      "id": "tokenize-pii-in-ai-traffic",
+      "description": "Personal data sent to AI models is replaced by stable tokens so prompts still make sense.",
+      "when": {
+        "detectors": ["category:pii"],
+        "channels": ["prompt", "response", "tool_call"]
+      },
+      "action": "redact",
+      "mask": "token"
+    },
+    {
+      "id": "coach-bulk-pii",
+      "description": "Ten or more personal data items in one message gets a warning.",
+      "when": { "detectors": ["category:pii"], "min_count": 10 },
+      "action": "coach"
+    }
+  ]
+}
