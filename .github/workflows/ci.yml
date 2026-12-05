@@ -51,3 +51,22 @@ jobs:
       - name: example policy passes its golden cases
         working-directory: cmd/hephaestus
         run: go run . policy test -policy ../../examples/policy.yaml ../../examples/cases.json
+
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { pkg: ./extract, name: FuzzSegments }
+          - { pkg: ./policy, name: FuzzParse }
+          - { pkg: ./bundle, name: FuzzOpen }
+          - { pkg: ./detect/edm, name: FuzzUnmarshal }
+          - { pkg: ./detect/fingerprint, name: FuzzUnmarshal }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: fuzz ${{ matrix.target.pkg }} ${{ matrix.target.name }}
+        run: go test ${{ matrix.target.pkg }} -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 60s
