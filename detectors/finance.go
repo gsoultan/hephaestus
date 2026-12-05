@@ -99,6 +99,7 @@ func financeSpecs() []pattern.Spec {
 		Pattern:        `\b[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b`,
 		Hint:           hint("swift", "bic"),
 		RequireSupport: true,
+		SupportScoped:  true,
 		Base:           0.55,
 	}}
 }

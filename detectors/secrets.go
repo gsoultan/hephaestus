@@ -81,6 +81,7 @@ func secretSpecs() []pattern.Spec {
 		"secret_access_key", "aws_secret_key", "secretaccesskey")
 	awsSecret.MinEntropy = 3.5
 	awsSecret.TokenScoped = false // the key name and value may be apart
+	awsSecret.LineScoped = true
 
 	privateKey := pattern.Spec{
 		ID:       "secret.private_key",
@@ -116,6 +117,7 @@ func secretSpecs() []pattern.Spec {
 		MinEntropy: 3.0,
 		Hint:       hint(),
 		Base:       0.55,
+		LineScoped: true,
 	}
 
 	return append(specs, twilio, mailgun, awsSecret, privateKey, conn, generic)

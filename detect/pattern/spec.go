@@ -51,9 +51,13 @@ type Spec struct {
 	TokenScoped bool
 	// SupportScoped runs the pattern only on the lines that hold a support
 	// word and the line after each (where a value sits under its label).
-	// It needs RequireSupport, and suits shapes too common to scan the
-	// whole text for, such as capitalised word pairs.
+	// It needs RequireSupport, which turns it on unless another scope is
+	// set; it never changes what is found, only how much text is searched.
 	SupportScoped bool
+	// LineScoped runs the pattern only on the lines that hold an anchor
+	// and the line after each. Use it for key = value shapes whose regex is
+	// expensive but whose key is an anchor.
+	LineScoped bool
 	// StartWord, with SupportScoped, tries the pattern only where a word
 	// it accepts begins, and only matches that begin there. It replaces a
 	// regex search over the whole line with a cheap word check.
@@ -65,7 +69,7 @@ type Detector struct {
 	spec         Spec
 	re           *regexp.Regexp
 	startRe      *regexp.Regexp // re anchored at the start, for StartWord
-	supportFirst [256][]string  // support words by first byte, for SupportScoped
+	lineWords    [256][]string  // words that select lines, by first byte
 	lowerAnchors [][]byte
 }
 
@@ -80,6 +84,14 @@ func New(s Spec) (*Detector, error) {
 	}
 	if s.TokenScoped && len(s.Anchors) == 0 {
 		return nil, fmt.Errorf("pattern: %s: TokenScoped needs anchors", s.ID)
+	}
+	if s.LineScoped && (len(s.Anchors) == 0 || s.SupportScoped || s.TokenScoped) {
+		return nil, fmt.Errorf("pattern: %s: LineScoped needs anchors and no other scope", s.ID)
+	}
+	// A match that needs a support word on its line or the line above can
+	// only be on a line with one or the line below, so scan only those.
+	if s.RequireSupport && len(s.Hint.Support) > 0 && !s.TokenScoped && !s.LineScoped {
+		s.SupportScoped = true
 	}
 	if s.SupportScoped && (!s.RequireSupport || len(s.Hint.Support) == 0) {
 		return nil, fmt.Errorf("pattern: %s: SupportScoped needs RequireSupport and support words", s.ID)
@@ -99,7 +111,14 @@ func New(s Spec) (*Detector, error) {
 	if s.SupportScoped {
 		for _, w := range s.Hint.Support {
 			if w != "" {
-				d.supportFirst[w[0]] = append(d.supportFirst[w[0]], w)
+				d.lineWords[w[0]] = append(d.lineWords[w[0]], w)
+			}
+		}
+	}
+	if s.LineScoped {
+		for _, a := range s.Anchors {
+			if a = string(Lower(nil, []byte(a))); a != "" {
+				d.lineWords[a[0]] = append(d.lineWords[a[0]], string(a))
 			}
 		}
 	}
@@ -136,8 +155,42 @@ func (d *Detector) Detect(ctx context.Context, doc *detect.Document, emit func(d
 		d.detectTokens(ctx, doc, emit)
 		return
 	}
-	if d.spec.SupportScoped {
-		for _, r := range supportLines(doc.Lower, &d.supportFirst) {
+	var lines [][2]int
+	if d.spec.SupportScoped || d.spec.LineScoped {
+		lines = wordLines(doc.Lower, &d.lineWords, d.spec.SupportScoped)
+		if len(lines) == 0 {
+			return
+		}
+	}
+	if d.spec.DigitScoped {
+		regions := doc.Regions
+		if !doc.RegionsReady {
+			regions = Regions(nil, doc.Text)
+		}
+		li := 0
+		for _, r := range regions {
+			if ctx.Err() != nil {
+				return
+			}
+			if lines != nil {
+				// Both lists are ordered: skip lines that end before this
+				// region, and regions that start before the next line.
+				for li < len(lines) && lines[li][1] <= r[0] {
+					li++
+				}
+				if li == len(lines) {
+					return
+				}
+				if r[1] <= lines[li][0] {
+					continue
+				}
+			}
+			d.detectIn(ctx, doc, r[0], r[1], emit)
+		}
+		return
+	}
+	if lines != nil {
+		for _, r := range lines {
 			if ctx.Err() != nil {
 				return
 			}
@@ -149,20 +202,7 @@ func (d *Detector) Detect(ctx context.Context, doc *detect.Document, emit func(d
 		}
 		return
 	}
-	if !d.spec.DigitScoped {
-		d.detectIn(ctx, doc, 0, len(doc.Text), emit)
-		return
-	}
-	regions := doc.Regions
-	if !doc.RegionsReady {
-		regions = Regions(nil, doc.Text)
-	}
-	for _, r := range regions {
-		if ctx.Err() != nil {
-			return
-		}
-		d.detectIn(ctx, doc, r[0], r[1], emit)
-	}
+	d.detectIn(ctx, doc, 0, len(doc.Text), emit)
 }
 
 func (d *Detector) detectIn(ctx context.Context, doc *detect.Document, from, to int, emit func(detect.Candidate)) {
@@ -306,14 +346,14 @@ func (d *Detector) detectWords(ctx context.Context, doc *detect.Document, from, 
 
 func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
 
-// supportLines returns the merged, ordered ranges made of each line that
-// holds one of the words (at a word boundary on its left) and the line after
-// it. It makes one pass over the text.
-func supportLines(lower []byte, byFirst *[256][]string) [][2]int {
+// wordLines returns the merged, ordered ranges made of each line that holds
+// one of the words (at a word boundary on its left, if boundary is set) and
+// the line after it. It makes one pass over the text.
+func wordLines(lower []byte, byFirst *[256][]string, boundary bool) [][2]int {
 	var out [][2]int
 	for at := 0; at < len(lower); at++ {
 		ws := byFirst[lower[at]]
-		if ws == nil || at > 0 && isWordByte(lower[at-1]) {
+		if ws == nil || boundary && at > 0 && isWordByte(lower[at-1]) {
 			continue
 		}
 		hit := false

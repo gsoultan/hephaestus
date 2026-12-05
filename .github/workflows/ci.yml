@@ -70,3 +70,16 @@ jobs:
           go-version-file: go.mod
       - name: fuzz ${{ matrix.target.pkg }} ${{ matrix.target.name }}
         run: go test ${{ matrix.target.pkg }} -run '^$' -fuzz '^${{ matrix.target.name }}$' -fuzztime 60s
+
+  latency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+      - name: latency report (shared runners are noisy, so this reports and does not gate)
+        working-directory: bench
+        run: |
+          GOMAXPROCS=1 LATENCY_REPORT=latency.md go test -run '^TestLatency$' -count=1 .
+          cat latency.md >> "$GITHUB_STEP_SUMMARY"
