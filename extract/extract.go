@@ -1,6 +1,7 @@
 // Package extract turns raw content into the text segments detectors read.
-// v0.1 handles plain text, gzip, and base64 runs embedded in text; Office and
-// PDF formats come in v0.2. It imports the standard library only.
+// It handles plain text, gzip, base64 runs embedded in text, zip archives,
+// Office Open XML and OpenDocument files, and PDF text. It imports the
+// standard library only.
 package extract
 
 import (
@@ -24,6 +25,9 @@ const (
 	Plain  Encoding = ""
 	Base64 Encoding = "base64"
 	Gzip   Encoding = "gzip"
+	Zip    Encoding = "zip"    // a file inside a zip archive
+	Office Encoding = "office" // text of a Word, Excel, PowerPoint or OpenDocument part
+	PDF    Encoding = "pdf"    // text of a PDF page
 )
 
 // Segment is one piece of text to scan.
@@ -38,6 +42,10 @@ type Segment struct {
 	// the whole [Start, End) range, since decoded offsets have no exact
 	// position in the encoded bytes.
 	Start, End int
+	// Location names where in a container the text came from, such as
+	// "word/document.xml", "page 3" or "data.zip!report.pdf!page 1". It is
+	// empty for plain text.
+	Location string
 }
 
 // Direct reports whether offsets in Text map one to one onto the original.
@@ -58,8 +66,17 @@ func Segments(content []byte, mediaType string, lim Limits) ([]Segment, error) {
 	if lim.MaxDecoded <= 0 {
 		lim.MaxDecoded = DefaultLimits.MaxDecoded
 	}
-	if !supported(mediaType) {
+	declared := mediaKind(mediaType)
+	if declared == kindUnsupported {
 		return nil, ErrUnsupported
+	}
+	if declared == kindContainer || isZip(content) || isPDF(content) {
+		if declared == kindText && !isZip(content) && !isPDF(content) {
+			return nil, ErrUnsupported
+		}
+		st := &state{budget: lim.MaxDecoded, span: [2]int{0, len(content)}}
+		st.container(content, "", 0)
+		return st.segs, nil
 	}
 	budget := lim.MaxDecoded
 	root := Segment{Text: content, Start: 0, End: len(content)}
@@ -100,20 +117,33 @@ func Segments(content []byte, mediaType string, lim Limits) ([]Segment, error) {
 	return segs, nil
 }
 
-func supported(mt string) bool {
+type mediaClass int
+
+const (
+	kindText mediaClass = iota
+	kindContainer
+	kindUnsupported
+)
+
+func mediaKind(mt string) mediaClass {
 	if i := strings.IndexByte(mt, ';'); i >= 0 {
 		mt = mt[:i]
 	}
 	mt = strings.TrimSpace(strings.ToLower(mt))
 	switch {
 	case mt == "", strings.HasPrefix(mt, "text/"):
-		return true
+		return kindText
 	case mt == "application/json", mt == "application/xml", mt == "application/yaml",
 		mt == "application/x-yaml", mt == "application/javascript", mt == "application/x-ndjson",
 		mt == "application/gzip", mt == "application/x-gzip", mt == "message/rfc822":
-		return true
+		return kindText
+	case mt == "application/pdf", mt == "application/zip", mt == "application/x-zip-compressed",
+		strings.HasPrefix(mt, "application/vnd.openxmlformats-officedocument."),
+		strings.HasPrefix(mt, "application/vnd.oasis.opendocument."),
+		mt == "application/epub+zip", mt == "application/java-archive":
+		return kindContainer
 	}
-	return false
+	return kindUnsupported
 }
 
 func isGzip(b []byte) bool { return len(b) >= 2 && b[0] == 0x1f && b[1] == 0x8b }

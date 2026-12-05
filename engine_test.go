@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,7 @@ func TestCleanTextIsAllowed(t *testing.T) {
 }
 
 func TestUnsupportedMediaType(t *testing.T) {
-	_, err := engine(t).Scan(context.Background(), hephaestus.Input{Content: []byte("%PDF"), MediaType: "application/pdf"})
+	_, err := engine(t).Scan(context.Background(), hephaestus.Input{Content: []byte("\x89PNG"), MediaType: "image/png"})
 	if hephaestus.CodeOf(err) != hephaestus.CodeUnsupportedMedia {
 		t.Errorf("got %v, want code %s", err, hephaestus.CodeUnsupportedMedia)
 	}
@@ -228,6 +229,38 @@ func BenchmarkScanPrompt1KB(b *testing.B) {
 	for b.Loop() {
 		if _, err := e.Scan(context.Background(), in); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestScanDocuments(t *testing.T) {
+	eng := engine(t)
+	for _, c := range []struct{ file, where string }{
+		{"refund.docx", "word/document.xml"},
+		{"letter.pdf", "page 2"},
+		{"customers.xlsx", "xl/worksheets/sheet1.xml"},
+	} {
+		data, err := os.ReadFile("extract/testdata/" + c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := hephaestus.Input{Content: data, Channel: hephaestus.ChannelUpload}
+		res, err := eng.Scan(context.Background(), in)
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		found := map[string]string{}
+		for _, f := range res.Findings {
+			found[string(f.Detector)] = f.Location
+		}
+		if found["gov_id.us_ssn"] != c.where || found["pci.card_number"] == "" {
+			t.Errorf("%s: findings %v, want SSN at %q and a card", c.file, found, c.where)
+		}
+		if res.Verdict != hephaestus.Redact {
+			t.Errorf("%s: verdict %s", c.file, res.Verdict)
+		}
+		if _, err := eng.Redact(in, res); hephaestus.CodeOf(err) != hephaestus.CodeUnsupportedMedia {
+			t.Errorf("%s: Redact err = %v, want unsupported media", c.file, err)
 		}
 	}
 }

@@ -66,7 +66,7 @@ func TestDecodeLimit(t *testing.T) {
 }
 
 func TestUnsupported(t *testing.T) {
-	if _, err := Segments([]byte("%PDF-1.7"), "application/pdf", Limits{}); !errors.Is(err, ErrUnsupported) {
+	if _, err := Segments([]byte("\x89PNG\r\n"), "image/png", Limits{}); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("got %v, want ErrUnsupported", err)
 	}
 }

@@ -210,15 +210,20 @@ func printText(w io.Writer, path string, content []byte, res hephaestus.Result, 
 	}
 	fmt.Fprintln(w)
 	for _, f := range res.Findings {
+		if f.Encoded {
+			where := f.Location
+			if where == "" {
+				where = fmt.Sprintf("encoded data at bytes %d-%d", f.Span.Start, f.Span.End)
+			}
+			fmt.Fprintf(w, "  %-12s %-34s %.2f\n", where, f.Detector, f.Confidence)
+			continue
+		}
 		line := 1 + strings.Count(string(content[:f.Span.Start]), "\n")
 		val := maskValue(string(content[f.Span.Start:f.Span.End]))
 		if showValues {
 			val = string(content[f.Span.Start:f.Span.End])
 		}
-		if f.Encoded {
-			val = "(inside encoded data) " + val
-		}
-		fmt.Fprintf(w, "  line %d  %-34s %.2f  %s\n", line, f.Detector, f.Confidence, val)
+		fmt.Fprintf(w, "  line %-7d %-34s %.2f  %s\n", line, f.Detector, f.Confidence, val)
 	}
 }
 
@@ -233,17 +238,14 @@ func maskValue(s string) string {
 	return s[:2] + strings.Repeat("*", len(s)-4) + s[len(s)-2:]
 }
 
+// mediaType returns the media type to declare for a file. Text, PDF,
+// Office and zip files are recognised from their content, so only formats
+// the engine cannot read are named, which makes the scan skip them.
 func mediaType(path string) string {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pdf":
-		return "application/pdf"
-	case ".zip", ".docx", ".xlsx", ".pptx", ".jar":
-		return "application/zip"
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico":
-		return "image/" + strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
-	case ".gz":
-		return "application/gzip"
-	case ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".class", ".wasm":
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff":
+		return "image/" + strings.TrimPrefix(ext, ".")
+	case ".exe", ".dll", ".so", ".dylib", ".bin", ".o", ".a", ".class", ".wasm", ".doc", ".xls", ".ppt":
 		return "application/octet-stream"
 	}
 	return ""

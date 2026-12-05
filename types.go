@@ -70,12 +70,19 @@ type Finding struct {
 	Category   detect.Category `json:"category"`
 	Span       Span            `json:"span"`
 	Confidence float32         `json:"confidence"`
-	// Encoded is true when the value was found inside decoded content, such
-	// as a base64 run; Span then covers the whole encoded run.
-	Encoded  bool              `json:"encoded,omitempty"`
+	// Encoded is true when the value was found inside decoded or extracted
+	// content, such as a base64 run or a page of a PDF; Span then covers the
+	// whole run or file.
+	Encoded bool `json:"encoded,omitempty"`
+	// Location says where in a container the value was found, such as
+	// "page 2" or "word/document.xml". It is empty for plain text.
+	Location string            `json:"location,omitempty"`
 	Evidence []detect.Evidence `json:"evidence"`
 	// Mask is how the verdict hides this finding, or empty if it does not.
 	Mask policy.Mask `json:"mask,omitempty"`
+
+	seg   int  // index of the segment it came from; -1 for direct text
+	inner Span // offsets within that segment's text
 }
 
 // Result is what a scan returns.

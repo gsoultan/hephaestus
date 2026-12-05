@@ -175,7 +175,7 @@ func (e *Engine) Scan(ctx context.Context, in Input) (Result, error) {
 	var found []Finding
 
 scan:
-	for _, seg := range segs {
+	for si, seg := range segs {
 		lowerBuf = pattern.Lower(lowerBuf, seg.Text)
 		regions = pattern.Regions(regions[:0], seg.Text)
 		doc := detect.Document{Text: seg.Text, Lower: lowerBuf, Regions: regions, RegionsReady: true}
@@ -212,9 +212,12 @@ scan:
 				}
 				if seg.Direct() {
 					f.Span = Span{seg.Start + c.Start, seg.Start + c.End}
+					f.seg, f.inner = -1, f.Span
 				} else {
 					f.Span = Span{seg.Start, seg.End}
 					f.Encoded = true
+					f.Location = seg.Location
+					f.seg, f.inner = si, Span{c.Start, c.End}
 				}
 				found = append(found, f)
 			})
@@ -256,7 +259,15 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 
 // Redact returns in.Content with every finding that the result marks for
 // masking replaced. Pass the Result that Scan returned for the same Input.
+// Text content only: redacting inside a PDF, Office file or archive would
+// need rewriting the file, so for those Redact returns an error with code
+// CodeUnsupportedMedia, and the caller should block or quarantine instead.
 func (e *Engine) Redact(in Input, res Result) ([]byte, error) {
+	for _, f := range res.Findings {
+		if f.Mask != "" && f.Location != "" {
+			return nil, newError(CodeUnsupportedMedia, "cannot redact inside "+f.Location+"; redaction works on text content", nil)
+		}
+	}
 	spans := make([]redact.Span, 0, len(res.Findings))
 	for _, f := range res.Findings {
 		if f.Mask == "" {
@@ -270,41 +281,43 @@ func (e *Engine) Redact(in Input, res Result) ([]byte, error) {
 	return redact.Apply(in.Content, spans, e.cfg.tokenKey), nil
 }
 
-// dedupe resolves overlapping findings. A finding whose span contains
-// another's wins; otherwise, where spans overlap, the higher confidence wins.
+// dedupe resolves overlapping findings. Findings are compared by their
+// position in the text they were found in: the original content for plain
+// text, or one extracted segment. A finding whose span contains another's
+// wins; otherwise, where spans overlap, the higher confidence wins.
 func dedupe(fs []Finding) []Finding {
 	if len(fs) < 2 {
 		return fs
 	}
 	slices.SortStableFunc(fs, func(a, b Finding) int {
-		if a.Span.Start != b.Span.Start {
-			return a.Span.Start - b.Span.Start
+		if a.seg != b.seg {
+			return a.seg - b.seg
 		}
-		return b.Span.End - a.Span.End
+		if a.inner.Start != b.inner.Start {
+			return a.inner.Start - b.inner.Start
+		}
+		return b.inner.End - a.inner.End
 	})
 	out := fs[:0]
 	for _, f := range fs {
 		n := len(out)
-		if n == 0 || f.Span.Start >= out[n-1].Span.End {
+		if n == 0 || f.seg != out[n-1].seg || f.inner.Start >= out[n-1].inner.End {
 			out = append(out, f)
 			continue
 		}
 		last := &out[n-1]
-		// Several values decoded from one base64 run share its span; keep
-		// one finding per detector there rather than one per run.
-		if f.Encoded && last.Encoded && f.Detector != last.Detector {
-			out = append(out, f)
-			continue
-		}
 		// A match inside a larger structured match is part of it: an email
 		// inside a connection string, digits inside an IP address or IBAN.
 		// The containing finding wins. Sorting puts it first.
-		if f.Span.End <= last.Span.End && last.Span.End-last.Span.Start > f.Span.End-f.Span.Start {
+		if f.inner.End <= last.inner.End && last.inner.End-last.inner.Start > f.inner.End-f.inner.Start {
 			continue
 		}
 		if f.Confidence > last.Confidence {
 			*last = f
 		}
 	}
+	// Report in content order; direct findings sort by position, and
+	// findings in a segment keep their order within it.
+	slices.SortStableFunc(out, func(a, b Finding) int { return a.Span.Start - b.Span.Start })
 	return out
 }
