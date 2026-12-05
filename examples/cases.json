@@ -1,0 +1,45 @@
+[
+  {
+    "name": "SSN in a prompt is masked",
+    "text": "Can you check why the refund for SSN 536-22-1874 failed?",
+    "channel": "prompt",
+    "verdict": "redact",
+    "detectors": ["gov_id.us_ssn"],
+    "rules": ["mask-payment-and-ids"]
+  },
+  {
+    "name": "customer email in a tool call is tokenized",
+    "text": "send_email(to=\"dana.reed@acme-corp.io\", subject=\"Your order\")",
+    "channel": "tool_call",
+    "destination": "mcp:gmail",
+    "verdict": "redact",
+    "detectors": ["pii.email"],
+    "rules": ["tokenize-customer-pii"]
+  },
+  {
+    "name": "database URL in a prompt is blocked",
+    "text": "why does DATABASE_URL=postgres://app:Xk29fq7LmZ@db.internal:5432/orders time out?",
+    "channel": "prompt",
+    "verdict": "block",
+    "detectors": ["secret.connection_string"],
+    "rules": ["block-credentials"]
+  },
+  {
+    "name": "placeholder password is allowed",
+    "text": "set password = \"<your-password>\" in the config",
+    "channel": "prompt",
+    "verdict": "allow"
+  },
+  {
+    "name": "IP addresses are not flagged by this policy",
+    "text": "the server at 34.120.18.9 returned 502",
+    "channel": "prompt",
+    "verdict": "allow"
+  },
+  {
+    "name": "plain question is allowed",
+    "text": "How do I write a table-driven test in Go?",
+    "channel": "prompt",
+    "verdict": "allow"
+  }
+]

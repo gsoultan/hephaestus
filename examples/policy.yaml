@@ -1,0 +1,39 @@
+# An example policy for a team that lets staff use AI assistants.
+# Try it:  hephaestus scan -policy examples/policy.yaml -channel prompt FILE
+version: 1
+name: ai-assistants
+detectors:
+  enable: ["*"]
+  disable: ["network.ipv4_address"]   # internal tooling pastes IPs all day
+min_confidence: 0.5
+default_action: allow
+rules:
+  - id: block-credentials
+    description: No credentials in prompts, tool calls or uploads.
+    when:
+      detectors: ["category:secret"]
+      channels: [prompt, tool_call, upload, paste]
+      min_confidence: 0.7
+    action: block
+
+  - id: tokenize-customer-pii
+    description: Customer contact details reach the model as stable tokens.
+    when:
+      detectors: ["pii.email", "pii.phone_number"]
+      channels: [prompt, tool_call]
+    action: redact
+    mask: token
+
+  - id: mask-payment-and-ids
+    description: Cards keep their last four digits; IDs and bank details are hidden.
+    when:
+      detectors: ["category:pci", "category:gov_id", "category:financial"]
+    action: redact
+    mask: partial
+
+  - id: coach-on-bulk-personal-data
+    description: Pasting a list of people warns the user first.
+    when:
+      detectors: ["category:pii"]
+      min_count: 10
+    action: coach

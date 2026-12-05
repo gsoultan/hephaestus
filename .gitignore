@@ -1,0 +1,5 @@
+/hephaestus
+/cmd/hephaestus/hephaestus
+*.test
+*.out
+*.prof
