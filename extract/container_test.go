@@ -99,3 +99,43 @@ func TestTextMentioningPDFIsText(t *testing.T) {
 		t.Errorf("got %+v %v", segs, err)
 	}
 }
+
+func TestOCRHook(t *testing.T) {
+	for _, c := range []struct{ file, where string }{
+		{"scan.png", "image"},
+		{"screenshot.docx", "word/media/image1.png"},
+		{"scanned.pdf", "page 1 image"},
+	} {
+		data, err := os.ReadFile("testdata/" + c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []byte
+		ocr := func(img []byte) []byte {
+			got = img
+			return []byte("Customer SSN " + fixSSN)
+		}
+		segs, err := Segments(data, "", Limits{OCR: ocr})
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		if !isImage(got) {
+			t.Errorf("%s: OCR got %d bytes that are not an image", c.file, len(got))
+		}
+		if txt := textOf(segs); !strings.Contains(txt, "["+c.where+"]\nCustomer SSN") {
+			t.Errorf("%s: segments:\n%s", c.file, txt)
+		}
+	}
+	// Without OCR, images are skipped, and a bare image is unsupported.
+	data, _ := os.ReadFile("testdata/scan.png")
+	if _, err := Segments(data, "image/png", Limits{}); err != ErrUnsupported {
+		t.Errorf("bare image without OCR: %v", err)
+	}
+	calls := 0
+	big, _ := os.ReadFile("testdata/screenshot.docx")
+	Segments(big, "", Limits{OCR: func([]byte) []byte { calls++; return nil }, MaxImages: 1})
+	Segments(data, "", Limits{OCR: func([]byte) []byte { calls++; return nil }, MaxImages: 1})
+	if calls != 2 {
+		t.Errorf("calls %d", calls)
+	}
+}

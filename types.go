@@ -104,6 +104,10 @@ type Trace struct {
 	DetectorsRun      int           `json:"detectors_run"`
 	DetectorsSkipped  int           `json:"detectors_skipped"`
 	CandidatesDropped int           `json:"candidates_dropped"`
+	JudgeCalls        int           `json:"judge_calls,omitempty"`
+	JudgeErrors       int           `json:"judge_errors,omitempty"`
+	Images            int           `json:"images,omitempty"`
+	ImageErrors       int           `json:"image_errors,omitempty"`
 	Duration          time.Duration `json:"duration_ns"`
 	PolicyVersion     string        `json:"policy_version,omitempty"`
 }

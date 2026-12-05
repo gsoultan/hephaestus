@@ -42,7 +42,7 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 		src = zr
 		head = nil
 	}
-	if head != nil && (bytes.HasPrefix(head, []byte("PK\x03\x04")) || bytes.Contains(head[:min(len(head), 64)], []byte("%PDF-"))) {
+	if head != nil && (bytes.HasPrefix(head, []byte("PK\x03\x04")) || bytes.Contains(head[:min(len(head), 64)], []byte("%PDF-")) || looksImage(head)) {
 		buf, err := io.ReadAll(io.LimitReader(src, int64(e.cfg.budget.MaxBytes)+1))
 		if err != nil {
 			return Result{}, newError(CodeInvalidInput, "read content", err)
@@ -53,6 +53,7 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 
 	res := Result{Trace: Trace{PolicyVersion: e.cfg.version}}
 	s := e.newScanner(start)
+	calls := e.judgeBudget()
 	var found []Finding
 	buf := make([]byte, 0, chunkSize)
 	var base int64 // stream offset of buf[0]
@@ -70,10 +71,11 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 			res.Partial = true
 			last = true
 		}
-		segs, err := e.segments(buf, in.MediaType)
+		segs, err := e.segments(ctx, buf, in.MediaType, &res)
 		if err != nil {
 			return Result{}, err
 		}
+		segBase := s.segBase
 		chunk, err := s.run(ctx, segs, &res)
 		if err != nil {
 			return Result{}, err
@@ -85,10 +87,15 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 		if !last {
 			hi = len(buf) - chunkOverlap + contextLead
 		}
+		owned := chunk[:0]
 		for _, f := range chunk {
-			if f.Span.Start < lo || f.Span.Start >= hi {
-				continue
+			if f.Span.Start >= lo && f.Span.Start < hi {
+				owned = append(owned, f)
 			}
+		}
+		owned = dedupe(owned)
+		e.review(ctx, owned, segs, segBase, in, calls, &res)
+		for _, f := range owned {
 			f.Span.Start += int(base)
 			f.Span.End += int(base)
 			if !f.Encoded {
@@ -108,4 +115,10 @@ func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result,
 	e.decide(&res, dedupe(found), in)
 	res.Trace.Duration = time.Since(start)
 	return res, nil
+}
+
+func looksImage(b []byte) bool {
+	return bytes.HasPrefix(b, []byte("\x89PNG")) || bytes.HasPrefix(b, []byte("\xff\xd8\xff")) ||
+		bytes.HasPrefix(b, []byte("GIF8")) || bytes.HasPrefix(b, []byte("II*\x00")) || bytes.HasPrefix(b, []byte("MM\x00*")) ||
+		len(b) > 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP"))
 }

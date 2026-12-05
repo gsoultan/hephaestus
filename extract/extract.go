@@ -28,6 +28,7 @@ const (
 	Zip    Encoding = "zip"    // a file inside a zip archive
 	Office Encoding = "office" // text of a Word, Excel, PowerPoint or OpenDocument part
 	PDF    Encoding = "pdf"    // text of a PDF page
+	OCR    Encoding = "ocr"    // text read from an image
 )
 
 // Segment is one piece of text to scan.
@@ -55,6 +56,14 @@ func (s Segment) Direct() bool { return s.Encoding == Plain }
 type Limits struct {
 	// MaxDecoded caps the total bytes produced by decoding (gzip, base64).
 	MaxDecoded int
+	// OCR, if set, reads the text of an image: a standalone PNG, JPEG, GIF,
+	// TIFF, WebP or BMP file, an image inside an Office file or archive, or
+	// a JPEG image in a PDF (how scanners store pages). It returns nil when
+	// it finds no text. Without it, images are skipped and a standalone
+	// image is ErrUnsupported.
+	OCR func(image []byte) []byte
+	// MaxImages caps OCR calls per extraction. Zero means 20.
+	MaxImages int
 }
 
 // DefaultLimits are used when a Limits field is zero.
@@ -66,15 +75,27 @@ func Segments(content []byte, mediaType string, lim Limits) ([]Segment, error) {
 	if lim.MaxDecoded <= 0 {
 		lim.MaxDecoded = DefaultLimits.MaxDecoded
 	}
+	if lim.MaxImages <= 0 {
+		lim.MaxImages = 20
+	}
 	declared := mediaKind(mediaType)
-	if declared == kindUnsupported {
+	image := isImage(content)
+	if declared == kindUnsupported && !(image && lim.OCR != nil) {
 		return nil, ErrUnsupported
+	}
+	if image && (declared != kindText || strings.TrimSpace(mediaType) == "") {
+		if lim.OCR == nil {
+			return nil, ErrUnsupported
+		}
+		st := &state{budget: lim.MaxDecoded, span: [2]int{0, len(content)}, ocr: lim.OCR, images: lim.MaxImages}
+		st.image(content, "image")
+		return st.segs, nil
 	}
 	if declared == kindContainer || isZip(content) || isPDF(content) {
 		if declared == kindText && !isZip(content) && !isPDF(content) {
 			return nil, ErrUnsupported
 		}
-		st := &state{budget: lim.MaxDecoded, span: [2]int{0, len(content)}}
+		st := &state{budget: lim.MaxDecoded, span: [2]int{0, len(content)}, ocr: lim.OCR, images: lim.MaxImages}
 		st.container(content, "", 0)
 		return st.segs, nil
 	}

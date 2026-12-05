@@ -58,18 +58,21 @@ type pobj struct {
 }
 
 type pdfFile struct {
-	objs   map[int]pobj
-	budget *int
+	objs    map[int]pobj
+	budget  *int
+	onImage func(page int, jpeg []byte) // nil unless OCR is configured
+	page    int
 }
 
 var objHeader = regexp.MustCompile(`(\d+)\s+(\d+)\s+obj\b`)
 
-func pdfPages(data []byte, budget *int) [][]byte {
-	f := &pdfFile{objs: map[int]pobj{}, budget: budget}
+func pdfPages(data []byte, budget *int, onImage func(int, []byte)) [][]byte {
+	f := &pdfFile{objs: map[int]pobj{}, budget: budget, onImage: onImage}
 	f.readObjects(data)
 	f.expandObjectStreams()
 	var pages [][]byte
-	for _, pg := range f.pageList() {
+	for i, pg := range f.pageList() {
+		f.page = i
 		res := f.inherited(pg, "Resources")
 		var text []byte
 		for _, c := range f.contents(pg) {
@@ -181,8 +184,25 @@ func (f *pdfFile) expandObjectStreams() {
 // decode applies a stream's filters. It returns nil for filters it does not
 // support (images: DCT, JPX, CCITT, JBIG2) or when the budget is spent.
 func (f *pdfFile) decode(o pobj) []byte {
-	if o.kind != pStream || *f.budget <= 0 {
+	data, _ := f.decodeUntil(o, "")
+	return data
+}
+
+// jpeg returns the JPEG file inside an image stream whose last filter is
+// DCTDecode, undoing any filters before it.
+func (f *pdfFile) jpeg(o pobj) []byte {
+	data, stopped := f.decodeUntil(o, "DCTDecode")
+	if !stopped {
 		return nil
+	}
+	return data
+}
+
+// decodeUntil applies filters until it reaches one named stop, reporting
+// whether it did.
+func (f *pdfFile) decodeUntil(o pobj, stop string) ([]byte, bool) {
+	if o.kind != pStream || *f.budget <= 0 {
+		return nil, false
 	}
 	var filters []pobj
 	switch fl := f.get(o.dict, "Filter"); fl.kind {
@@ -196,6 +216,9 @@ func (f *pdfFile) decode(o pobj) []byte {
 	for i, fl := range filters {
 		fl = f.resolve(fl)
 		var err error
+		if stop != "" && (string(fl.str) == stop || stop == "DCTDecode" && string(fl.str) == "DCT") {
+			return data, true
+		}
 		switch string(fl.str) {
 		case "FlateDecode", "Fl":
 			data, err = inflate(data, *f.budget)
@@ -211,14 +234,14 @@ func (f *pdfFile) decode(o pobj) []byte {
 		case "ASCII85Decode", "A85":
 			data, err = a85(data)
 		default:
-			return nil
+			return nil, false
 		}
 		if err != nil && len(data) == 0 {
-			return nil
+			return nil, false
 		}
 	}
 	*f.budget -= len(data)
-	return data
+	return data, false
 }
 
 func inflate(b []byte, limit int) ([]byte, error) {
@@ -613,6 +636,13 @@ func (f *pdfFile) runContent(out, content []byte, res map[string]pobj, depth int
 		case "Do":
 			if depth < maxFormDepth {
 				xo := f.get(f.get(res, "XObject").dict, string(arg(1).str))
+				if xo.kind == pStream && string(f.get(xo.dict, "Subtype").str) == "Image" && f.onImage != nil {
+					// Scanned pages are JPEG images: DCTDecode streams are
+					// JPEG files as they are.
+					if jpeg := f.jpeg(xo); jpeg != nil {
+						f.onImage(f.page, jpeg)
+					}
+				}
 				if xo.kind == pStream && string(f.get(xo.dict, "Subtype").str) == "Form" {
 					fres := f.get(xo.dict, "Resources").dict
 					if fres == nil {

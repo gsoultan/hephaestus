@@ -24,6 +24,36 @@ type state struct {
 	budget int
 	segs   []Segment
 	span   [2]int // the bytes of the original content all segments map to
+	ocr    func([]byte) []byte
+	images int // OCR calls left
+}
+
+// image runs OCR on an image, if configured and within budget.
+func (st *state) image(data []byte, loc string) {
+	if st.ocr == nil || st.images <= 0 || st.budget <= 0 {
+		return
+	}
+	st.images--
+	text := st.ocr(data)
+	if len(text) > st.budget {
+		text = text[:st.budget]
+	}
+	st.budget -= len(text)
+	st.add(text, OCR, loc)
+}
+
+// isImage recognises the image formats OCR engines read.
+func isImage(b []byte) bool {
+	switch {
+	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")),
+		bytes.HasPrefix(b, []byte("\xff\xd8\xff")),
+		bytes.HasPrefix(b, []byte("GIF87a")), bytes.HasPrefix(b, []byte("GIF89a")),
+		bytes.HasPrefix(b, []byte("II*\x00")), bytes.HasPrefix(b, []byte("MM\x00*")),
+		bytes.HasPrefix(b, []byte("BM")) && len(b) > 26,
+		len(b) > 12 && bytes.Equal(b[:4], []byte("RIFF")) && bytes.Equal(b[8:12], []byte("WEBP")):
+		return true
+	}
+	return false
 }
 
 func (st *state) add(text []byte, enc Encoding, loc string) {
@@ -42,7 +72,11 @@ func (st *state) container(data []byte, loc string, depth int) {
 	case isZip(data):
 		st.zip(data, loc, depth)
 	case isPDF(data):
-		for i, page := range pdfPages(data, &st.budget) {
+		var onImage func(int, []byte)
+		if st.ocr != nil {
+			onImage = func(page int, jpeg []byte) { st.image(jpeg, join(loc, "page "+strconv.Itoa(page+1)+" image")) }
+		}
+		for i, page := range pdfPages(data, &st.budget, onImage) {
 			st.add(page, PDF, join(loc, "page "+strconv.Itoa(i+1)))
 		}
 	case isGzip(data):
@@ -62,6 +96,10 @@ func join(outer, inner string) string {
 
 // member handles one extracted file: a nested container or text.
 func (st *state) member(data []byte, loc string, depth int) {
+	if isImage(data) {
+		st.image(data, loc)
+		return
+	}
 	if isZip(data) || isPDF(data) || isGzip(data) {
 		st.container(data, loc, depth)
 		return
@@ -91,7 +129,7 @@ func (st *state) zip(data []byte, loc string, depth int) {
 			continue
 		}
 		kind := officeKind(f.Name)
-		if kind == skipMember {
+		if kind == skipMember && !(st.ocr != nil && isMediaName(f.Name)) {
 			continue
 		}
 		rc, err := f.Open()
@@ -114,6 +152,13 @@ func (st *state) zip(data []byte, loc string, depth int) {
 			st.member(raw, where, depth+1)
 		}
 	}
+}
+
+// isMediaName reports whether a zip member is an embedded picture in an
+// Office or OpenDocument file.
+func isMediaName(name string) bool {
+	return strings.HasPrefix(name, "word/media/") || strings.HasPrefix(name, "xl/media/") ||
+		strings.HasPrefix(name, "ppt/media/") || strings.HasPrefix(name, "Pictures/")
 }
 
 // naturalKey sorts "slide10.xml" after "slide9.xml".

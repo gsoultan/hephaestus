@@ -32,6 +32,12 @@ type Budget struct {
 	// MaxStreamBytes is the most ScanReader reads from a text stream, which
 	// it scans in chunks without holding it all in memory. Zero means 1 GiB.
 	MaxStreamBytes int64
+	// MaxJudgeCalls is the most calls to the Judge per scan, when one is
+	// set with WithJudge. Zero means 1; negative means none.
+	MaxJudgeCalls int
+	// MaxImages is the most images read with OCR per scan, when an OCR is
+	// set with WithOCR. Zero means 20.
+	MaxImages int
 }
 
 // Option configures Compile.
@@ -43,6 +49,9 @@ type config struct {
 	version    string
 	extra      []detect.Detector
 	noBuiltins bool
+	judge      Judge
+	judgeOpt   JudgeOptions
+	ocr        OCR
 }
 
 // WithBudget sets the per-scan budget.
@@ -62,6 +71,20 @@ func WithVersion(v string) Option { return func(c *config) { c.version = v } }
 func WithDetectors(ds ...detect.Detector) Option {
 	return func(c *config) { c.extra = append(c.extra, ds...) }
 }
+
+// OCR reads the text in an image. Implementations live outside the core
+// module, such as ocr/tesseract, since they run external programs or
+// native code.
+type OCR interface {
+	Text(ctx context.Context, image []byte) ([]byte, error)
+}
+
+// WithOCR sets an OCR engine for images: standalone image files, pictures
+// inside Office files and archives, and scanned PDF pages. Text it returns
+// is scanned like any other; findings in it have Location "image" or
+// "page N image". A failing OCR call is counted in Trace.ImageErrors and
+// does not fail the scan.
+func WithOCR(o OCR) Option { return func(c *config) { c.ocr = o } }
 
 // WithoutBuiltins starts from no detectors, so only WithDetectors ones run.
 func WithoutBuiltins() Option { return func(c *config) { c.noBuiltins = true } }
@@ -178,7 +201,7 @@ func (e *Engine) Scan(ctx context.Context, in Input) (Result, error) {
 	}
 	res.Trace.Bytes = len(content)
 
-	segs, err := e.segments(content, in.MediaType)
+	segs, err := e.segments(ctx, content, in.MediaType, &res)
 	if err != nil {
 		return Result{}, err
 	}
@@ -187,13 +210,27 @@ func (e *Engine) Scan(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	e.decide(&res, dedupe(found), in)
+	found = dedupe(found)
+	e.review(ctx, found, segs, 0, in, e.judgeBudget(), &res)
+	e.decide(&res, found, in)
 	res.Trace.Duration = time.Since(start)
 	return res, nil
 }
 
-func (e *Engine) segments(content []byte, mediaType string) ([]extract.Segment, error) {
-	segs, err := extract.Segments(content, mediaType, extract.Limits{MaxDecoded: e.cfg.budget.MaxDecoded})
+func (e *Engine) segments(ctx context.Context, content []byte, mediaType string, res *Result) ([]extract.Segment, error) {
+	lim := extract.Limits{MaxDecoded: e.cfg.budget.MaxDecoded, MaxImages: e.cfg.budget.MaxImages}
+	if e.cfg.ocr != nil {
+		lim.OCR = func(img []byte) []byte {
+			res.Trace.Images++
+			text, err := e.cfg.ocr.Text(ctx, img)
+			if err != nil {
+				res.Trace.ImageErrors++
+				return nil
+			}
+			return text
+		}
+	}
+	segs, err := extract.Segments(content, mediaType, lim)
 	if err != nil {
 		if errors.Is(err, extract.ErrUnsupported) {
 			return nil, newError(CodeUnsupportedMedia, fmt.Sprintf("media type %q", mediaType), err)
@@ -278,6 +315,14 @@ func (s *scanner) run(ctx context.Context, segs []extract.Segment, res *Result) 
 	}
 	s.segBase += len(segs)
 	return found, nil
+}
+
+func (e *Engine) judgeBudget() *judgeCalls {
+	n := e.cfg.budget.MaxJudgeCalls
+	if n == 0 {
+		n = 1
+	}
+	return &judgeCalls{left: max(n, 0)}
 }
 
 // decide applies the policy to deduplicated findings.
