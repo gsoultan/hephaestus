@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.0.0 (unreleased)
+
+- **API freeze**: [what is stable](docs/api-stability.md) under semantic
+  versioning from this release.
+- **`hephaestusd`**: an HTTP sidecar with scan, streaming scan, redact,
+  detector list, Prometheus counters and health endpoints; optional bearer
+  token; `SIGHUP` reloads the policy or bundle without dropping requests.
+  It never logs content or echoes request bodies in errors.
+- **Fuzzing**: the extractors (PDF, Office, zip, gzip, base64), the policy
+  parser, the bundle reader and both index decoders, for a minute each on
+  every pull request.
+- **Speed**: detectors that need a nearby word search only the lines that
+  have one; key = value secrets only the lines with their key. Dense text
+  scans about 35% faster. `bench/TestLatency` reports p50, p95 and p99 by
+  input size, and [the targets are met](docs/performance.md).
+
 ## v0.3.0 (unreleased)
 
 - **Secret verification** (`verify`, its own module and opt-in because it
