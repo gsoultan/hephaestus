@@ -24,6 +24,7 @@ type engineFlags struct {
 	policy, bundle, pubkey string
 	channel, destination   string
 	tokenKey               string
+	edm, fingerprints      listFlag
 }
 
 func (f *engineFlags) register(fs *flag.FlagSet) {
@@ -33,6 +34,8 @@ func (f *engineFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.channel, "channel", "file", "channel: prompt, response, tool_call, upload, paste, email, message, file, code")
 	fs.StringVar(&f.destination, "destination", "", "destination name, such as chatgpt.com or mcp:github")
 	fs.StringVar(&f.tokenKey, "token-key", "", "key for token masks (default: random per run)")
+	fs.Var(&f.edm, "edm", "exact data match index from \"edm build\" (repeatable)")
+	fs.Var(&f.fingerprints, "fingerprints", "fingerprint index from \"fingerprint build\" (repeatable)")
 }
 
 func (f *engineFlags) engine() (*hephaestus.Engine, error) {
@@ -40,6 +43,11 @@ func (f *engineFlags) engine() (*hephaestus.Engine, error) {
 	if f.tokenKey != "" {
 		opts = append(opts, hephaestus.WithTokenKey([]byte(f.tokenKey)))
 	}
+	idx, err := indexOptions(f.edm, f.fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	opts = append(opts, idx...)
 	if f.bundle != "" {
 		if f.policy != "" {
 			return nil, fmt.Errorf("use -policy or -bundle, not both")

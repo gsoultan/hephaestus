@@ -10,6 +10,8 @@ import (
 
 	"github.com/gsoultan/hephaestus/bundle"
 	"github.com/gsoultan/hephaestus/detect"
+	"github.com/gsoultan/hephaestus/detect/edm"
+	"github.com/gsoultan/hephaestus/detect/fingerprint"
 	"github.com/gsoultan/hephaestus/detect/pattern"
 	"github.com/gsoultan/hephaestus/detectors"
 	"github.com/gsoultan/hephaestus/extract"
@@ -134,10 +136,26 @@ func Compile(p policy.Policy, opts ...Option) (*Engine, error) {
 	return e, nil
 }
 
-// CompileBundle builds an engine from an opened bundle and records its
-// version in results.
+// CompileBundle builds an engine from an opened bundle: its policy, plus a
+// detector for each exact data match and fingerprint index it carries. The
+// bundle version is recorded in results.
 func CompileBundle(b bundle.Bundle, opts ...Option) (*Engine, error) {
-	return Compile(b.Policy, append([]Option{WithVersion(b.Version)}, opts...)...)
+	pre := []Option{WithVersion(b.Version)}
+	for i, a := range b.EDM {
+		x, err := edm.UnmarshalBinary(a.Data)
+		if err != nil {
+			return nil, newError(CodeInvalidBundle, fmt.Sprintf("edm index %d", i), err)
+		}
+		pre = append(pre, WithDetectors(edm.NewDetector(x, edm.Options{MinColumns: a.MinColumns, Window: a.Window})))
+	}
+	for i, a := range b.Fingerprints {
+		x, err := fingerprint.UnmarshalBinary(a.Data)
+		if err != nil {
+			return nil, newError(CodeInvalidBundle, fmt.Sprintf("fingerprint index %d", i), err)
+		}
+		pre = append(pre, WithDetectors(fingerprint.NewDetector(x, fingerprint.Options{MinMatches: a.MinMatches})))
+	}
+	return Compile(b.Policy, append(pre, opts...)...)
 }
 
 // Detectors returns the IDs of the detectors this engine runs.

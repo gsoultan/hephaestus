@@ -21,6 +21,12 @@ const (
 	CategoryGovID   Category = "gov_id"
 	CategoryNetwork Category = "network"
 	CategoryCustom  Category = "custom"
+	// CategoryEDM is for exact data match detectors, which find values from
+	// an organisation's own records.
+	CategoryEDM Category = "edm"
+	// CategoryFingerprint is for detectors that recognise copies or excerpts
+	// of protected documents.
+	CategoryFingerprint Category = "fingerprint"
 )
 
 // Layer names the stage of the detection cascade that produced a signal.
@@ -28,11 +34,13 @@ type Layer string
 
 // The layers of the cascade, cheapest first.
 const (
-	LayerPattern   Layer = "pattern"
-	LayerValidator Layer = "validator"
-	LayerContext   Layer = "context"
-	LayerEDM       Layer = "edm"
-	LayerML        Layer = "ml"
+	LayerPattern     Layer = "pattern"
+	LayerValidator   Layer = "validator"
+	LayerContext     Layer = "context"
+	LayerEDM         Layer = "edm"
+	LayerFingerprint Layer = "fingerprint"
+	LayerML          Layer = "ml"
+	LayerJudge       Layer = "judge"
 )
 
 // Evidence is one signal that contributed to a candidate's confidence.

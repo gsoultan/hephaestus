@@ -9,6 +9,8 @@
 //	hephaestus bundle keygen -out NAME
 //	hephaestus bundle build -policy P -key NAME.key -version V -out FILE
 //	hephaestus bundle verify -pubkey NAME.pub FILE
+//	hephaestus edm build -name N -columns SPEC -out FILE.edm RECORDS.csv
+//	hephaestus fingerprint build -name N -out FILE.fp PATH...
 package main
 
 import (
@@ -45,6 +47,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdDetectors(stdout)
 	case "bundle":
 		return cmdBundle(args[1:], stdout, stderr)
+	case "edm":
+		return cmdEDM(args[1:], stdout, stderr)
+	case "fingerprint":
+		return cmdFingerprint(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return exitOK
@@ -63,6 +69,8 @@ commands:
   policy     "default" prints the built-in policy; "test" runs golden cases
   detectors  list the built-in detectors
   bundle     "keygen", "build" and "verify" signed policy bundles
+  edm        "build" an exact data match index from a CSV of records
+  fingerprint "build" a fingerprint index of protected documents or code
 
 Run "hephaestus <command> -h" for a command's flags.
 `)

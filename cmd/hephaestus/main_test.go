@@ -189,3 +189,47 @@ func TestMaskValue(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexesEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := write(t, dir, "customers.csv", "name,email,account\nDana Reed,dana@northwind.example,7700-1234-5678\nArif Santoso,arif@contoso.example,7700-9999-0001\n")
+	edmPath := filepath.Join(dir, "customers.edm")
+	if code, out, errs := runCLI(t, "", "edm", "build", "-name", "customers", "-columns", "name:text,email:email,account:digits:primary", "-header", "-out", edmPath, csvPath); code != exitOK {
+		t.Fatalf("edm build: %s %s", out, errs)
+	}
+	docs := filepath.Join(dir, "protected")
+	write(t, docs, "falcon.txt", "We intend to acquire Northwind Logistics before the end of the second quarter, paying no more than 4.2 times trailing revenue.")
+	fpPath := filepath.Join(dir, "deals.fp")
+	if code, out, errs := runCLI(t, "", "fingerprint", "build", "-name", "deals", "-out", fpPath, docs); code != exitOK {
+		t.Fatalf("fingerprint build: %s %s", out, errs)
+	}
+
+	pol := write(t, dir, "p.yaml", `
+version: 1
+name: idx
+detectors: {enable: ["category:edm", "category:fingerprint"]}
+rules:
+  - {id: block-records, when: {detectors: ["category:edm"]}, action: block}
+  - {id: block-deals, when: {detectors: ["category:fingerprint"]}, action: block}
+`)
+	input := "refund Dana Reed <dana@northwind.example>\nwe intend to acquire Northwind Logistics before the end of the second quarter, paying no more than 4.2 times trailing revenue\n"
+	code, out, errs := runCLI(t, input, "scan", "-policy", pol, "-edm", edmPath, "-fingerprints", fpPath, "-fail-on", "block", "-")
+	if code != exitVerdict || !strings.Contains(out, "edm.customers") || !strings.Contains(out, "fingerprint.deals") {
+		t.Fatalf("scan: code %d\n%s%s", code, out, errs)
+	}
+
+	key := filepath.Join(dir, "k")
+	runCLI(t, "", "bundle", "keygen", "-out", key)
+	b := filepath.Join(dir, "idx.bundle")
+	if code, _, errs := runCLI(t, "", "bundle", "build", "-policy", pol, "-key", key+".key", "-version", "v2", "-edm", edmPath, "-fingerprints", fpPath, "-out", b); code != exitOK {
+		t.Fatalf("bundle build: %s", errs)
+	}
+	code, out, _ = runCLI(t, "", "bundle", "verify", "-pubkey", key+".pub", b)
+	if code != exitOK || !strings.Contains(out, "1 edm and 1 fingerprint indexes") {
+		t.Errorf("verify: %s", out)
+	}
+	code, out, _ = runCLI(t, input, "scan", "-bundle", b, "-pubkey", key+".pub", "-fail-on", "block", "-")
+	if code != exitVerdict || !strings.Contains(out, "block-records") {
+		t.Errorf("scan with bundle: code %d %s", code, out)
+	}
+}

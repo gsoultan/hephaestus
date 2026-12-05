@@ -1,10 +1,15 @@
-// Package bundle is the file format the server uses to ship policies to
-// engines: a versioned JSON envelope holding the policy, signed with
-// Ed25519. The engine only opens and verifies bundles; it never needs the
-// private key.
+// Package bundle is the file format the server uses to ship policies and
+// indexes to engines: a versioned JSON envelope holding the policy, exact
+// data match indexes and fingerprint indexes, signed with Ed25519. The
+// engine only opens and verifies bundles; it never needs the private key.
+//
+// Format version 1 is frozen. docs/bundle-format.md specifies it, and a
+// golden file in testdata must keep opening. Any change to what a reader
+// must understand needs a new FormatVersion.
 package bundle
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -28,6 +33,26 @@ type Bundle struct {
 	Version string        `json:"version"`
 	Created time.Time     `json:"created"`
 	Policy  policy.Policy `json:"policy"`
+	// EDM holds exact data match indexes, each the output of
+	// edm.Index.MarshalBinary. Each becomes a detector "edm.<name>".
+	EDM []EDMIndex `json:"edm,omitempty"`
+	// Fingerprints holds fingerprint indexes, each the output of
+	// fingerprint.Index.MarshalBinary. Each becomes a detector
+	// "fingerprint.<name>".
+	Fingerprints []FingerprintIndex `json:"fingerprints,omitempty"`
+}
+
+// EDMIndex is an exact data match index and its matching options.
+type EDMIndex struct {
+	Data       []byte `json:"data"`
+	MinColumns int    `json:"min_columns,omitempty"`
+	Window     int    `json:"window,omitempty"`
+}
+
+// FingerprintIndex is a fingerprint index and its matching options.
+type FingerprintIndex struct {
+	Data       []byte `json:"data"`
+	MinMatches int    `json:"min_matches,omitempty"`
 }
 
 type envelope struct {
@@ -86,8 +111,12 @@ func Open(data []byte, trusted ...ed25519.PublicKey) (Bundle, error) {
 	if !ok {
 		return Bundle{}, ErrSignature
 	}
+	// Unknown fields are an error: a field this reader would ignore could
+	// be one that tightens the policy.
 	var b Bundle
-	if err := json.Unmarshal(payload, &b); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&b); err != nil {
 		return Bundle{}, fmt.Errorf("bundle: payload: %w", err)
 	}
 	return b, nil

@@ -166,6 +166,9 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 		keyPath := fl.String("key", "", "private key file from bundle keygen")
 		version := fl.String("version", "", "bundle version, such as a commit hash (required)")
 		out := fl.String("out", "", "output file (default: stdout)")
+		var edmFiles, fpFiles listFlag
+		fl.Var(&edmFiles, "edm", "exact data match index to include (repeatable)")
+		fl.Var(&fpFiles, "fingerprints", "fingerprint index to include (repeatable)")
 		if err := fl.Parse(args[1:]); err != nil {
 			return exitUsage
 		}
@@ -184,7 +187,25 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return errorf(stderr, "-key: %v", err)
 		}
-		data, err := bundle.Seal(bundle.Bundle{Version: *version, Created: time.Now().UTC(), Policy: p}, ed25519.PrivateKey(key))
+		b := bundle.Bundle{Version: *version, Created: time.Now().UTC(), Policy: p}
+		for _, f := range edmFiles {
+			d, err := os.ReadFile(f)
+			if err != nil {
+				return errorf(stderr, "%v", err)
+			}
+			b.EDM = append(b.EDM, bundle.EDMIndex{Data: d})
+		}
+		for _, f := range fpFiles {
+			d, err := os.ReadFile(f)
+			if err != nil {
+				return errorf(stderr, "%v", err)
+			}
+			b.Fingerprints = append(b.Fingerprints, bundle.FingerprintIndex{Data: d})
+		}
+		if _, err := hephaestus.CompileBundle(b); err != nil {
+			return errorf(stderr, "%v", err)
+		}
+		data, err := bundle.Seal(b, ed25519.PrivateKey(key))
 		if err != nil {
 			return errorf(stderr, "%v", err)
 		}
@@ -223,8 +244,8 @@ func cmdBundle(args []string, stdout, stderr io.Writer) int {
 		if _, err := hephaestus.CompileBundle(b); err != nil {
 			return errorf(stderr, "%v", err)
 		}
-		fmt.Fprintf(stdout, "ok: version %s, policy %q, %d rules, created %s\n",
-			b.Version, b.Policy.Name, len(b.Policy.Rules), b.Created.Format(time.RFC3339))
+		fmt.Fprintf(stdout, "ok: version %s, policy %q, %d rules, %d edm and %d fingerprint indexes, created %s\n",
+			b.Version, b.Policy.Name, len(b.Policy.Rules), len(b.EDM), len(b.Fingerprints), b.Created.Format(time.RFC3339))
 		return exitOK
 	}
 	fmt.Fprintf(stderr, "hephaestus bundle: unknown subcommand %q\n", args[0])
