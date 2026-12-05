@@ -2,11 +2,11 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"os"
-	"crypto/ed25519"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
