@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [".", "cmd/hephaestus", "bench", "ocr", "verify"]
+        module: [".", "cmd/hephaestus", "bench", "ocr", "verify", "cmd/hephaestusd"]
     defaults:
       run:
         working-directory: ${{ matrix.module }}

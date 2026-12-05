@@ -22,7 +22,7 @@ for pkg in ./detect/... ./detectors ./extract ./redact; do
 done
 
 # 3. Pure Go builds.
-for mod in . ./cmd/hephaestus ./bench ./ocr ./verify; do
+for mod in . ./cmd/hephaestus ./bench ./ocr ./verify ./cmd/hephaestusd; do
   (cd "$mod" && CGO_ENABLED=0 go build ./...) || { echo "CGO_ENABLED=0 build failed in $mod"; fail=1; }
 done
 
