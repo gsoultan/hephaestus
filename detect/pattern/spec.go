@@ -49,12 +49,23 @@ type Spec struct {
 	// that contain an anchor. Set it when every match contains an anchor
 	// and no whitespace, as with most API tokens and email addresses.
 	TokenScoped bool
+	// SupportScoped runs the pattern only on the lines that hold a support
+	// word and the line after each (where a value sits under its label).
+	// It needs RequireSupport, and suits shapes too common to scan the
+	// whole text for, such as capitalised word pairs.
+	SupportScoped bool
+	// StartWord, with SupportScoped, tries the pattern only where a word
+	// it accepts begins, and only matches that begin there. It replaces a
+	// regex search over the whole line with a cheap word check.
+	StartWord func(word []byte) bool
 }
 
 // Detector is a compiled Spec.
 type Detector struct {
 	spec         Spec
 	re           *regexp.Regexp
+	startRe      *regexp.Regexp // re anchored at the start, for StartWord
+	supportFirst [256][]string  // support words by first byte, for SupportScoped
 	lowerAnchors [][]byte
 }
 
@@ -70,6 +81,9 @@ func New(s Spec) (*Detector, error) {
 	if s.TokenScoped && len(s.Anchors) == 0 {
 		return nil, fmt.Errorf("pattern: %s: TokenScoped needs anchors", s.ID)
 	}
+	if s.SupportScoped && (!s.RequireSupport || len(s.Hint.Support) == 0) {
+		return nil, fmt.Errorf("pattern: %s: SupportScoped needs RequireSupport and support words", s.ID)
+	}
 	if s.Group > re.NumSubexp() {
 		return nil, fmt.Errorf("pattern: %s: group %d but pattern has %d", s.ID, s.Group, re.NumSubexp())
 	}
@@ -82,6 +96,16 @@ func New(s Spec) (*Detector, error) {
 		s.Anchors = s.Hint.Support
 	}
 	d := &Detector{spec: s, re: re}
+	if s.SupportScoped {
+		for _, w := range s.Hint.Support {
+			if w != "" {
+				d.supportFirst[w[0]] = append(d.supportFirst[w[0]], w)
+			}
+		}
+	}
+	if s.StartWord != nil {
+		d.startRe = regexp.MustCompile(`^(?:` + s.Pattern + `)`)
+	}
 	for _, a := range s.Anchors {
 		d.lowerAnchors = append(d.lowerAnchors, Lower(nil, []byte(a)))
 	}
@@ -110,6 +134,19 @@ func (d *Detector) Anchors() []string { return d.spec.Anchors }
 func (d *Detector) Detect(ctx context.Context, doc *detect.Document, emit func(detect.Candidate)) {
 	if d.spec.TokenScoped {
 		d.detectTokens(ctx, doc, emit)
+		return
+	}
+	if d.spec.SupportScoped {
+		for _, r := range supportLines(doc.Lower, &d.supportFirst) {
+			if ctx.Err() != nil {
+				return
+			}
+			if d.spec.StartWord != nil {
+				d.detectWords(ctx, doc, r[0], r[1], emit)
+				continue
+			}
+			d.detectIn(ctx, doc, r[0], r[1], emit)
+		}
 		return
 	}
 	if !d.spec.DigitScoped {
@@ -226,4 +263,94 @@ func (d *Detector) detectTokens(ctx context.Context, doc *detect.Document, emit 
 
 func isSpace(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f' || c == '\v'
+}
+
+// detectWords tries the pattern at each word in [from, to) that StartWord
+// accepts.
+func (d *Detector) detectWords(ctx context.Context, doc *detect.Document, from, to int, emit func(detect.Candidate)) {
+	text := doc.Text
+	for i := from; i < to; {
+		if !isLetter(text[i]) || i > from && isLetter(text[i-1]) {
+			i++
+			continue
+		}
+		j := i
+		for j < to && isLetter(text[j]) {
+			j++
+		}
+		if !d.spec.StartWord(text[i:j]) {
+			i = j
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		end := min(to, i+256)
+		if k := bytes.IndexByte(text[i:end], '\n'); k >= 0 {
+			end = i + k
+		}
+		loc := d.startRe.FindSubmatchIndex(text[i:end])
+		if loc == nil || loc[2*d.spec.Group] < 0 {
+			i = j
+			continue
+		}
+		start, end := i+loc[2*d.spec.Group], i+loc[2*d.spec.Group+1]
+		if c, ok := d.score(doc, start, end); ok {
+			emit(c)
+			i = i + loc[1]
+			continue
+		}
+		i = j
+	}
+}
+
+func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+
+// supportLines returns the merged, ordered ranges made of each line that
+// holds one of the words (at a word boundary on its left) and the line after
+// it. It makes one pass over the text.
+func supportLines(lower []byte, byFirst *[256][]string) [][2]int {
+	var out [][2]int
+	for at := 0; at < len(lower); at++ {
+		ws := byFirst[lower[at]]
+		if ws == nil || at > 0 && isWordByte(lower[at-1]) {
+			continue
+		}
+		hit := false
+		for _, w := range ws {
+			if bytes.HasPrefix(lower[at:], []byte(w)) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		lo := bytes.LastIndexByte(lower[:at], '\n') + 1
+		hi := len(lower)
+		if j := bytes.IndexByte(lower[at:], '\n'); j >= 0 {
+			hi = at + j + 1
+			if k := bytes.IndexByte(lower[hi:], '\n'); k >= 0 {
+				hi += k
+			} else {
+				hi = len(lower)
+			}
+		}
+		if n := len(out); n > 0 && lo <= out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], hi)
+		} else {
+			out = append(out, [2]int{lo, hi})
+		}
+		// Continue on the line after this one: it may hold a label too.
+		if j := bytes.IndexByte(lower[at:], '\n'); j >= 0 {
+			at += j
+		} else {
+			break
+		}
+	}
+	return out
+}
+
+func isWordByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
 }

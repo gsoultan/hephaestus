@@ -42,6 +42,7 @@ var all = sync.OnceValue(func() []detect.Detector {
 	specs = append(specs, pciSpecs()...)
 	specs = append(specs, financeSpecs()...)
 	specs = append(specs, piiSpecs()...)
+	specs = append(specs, nameSpecs()...)
 	specs = append(specs, govIDSpecs()...)
 	specs = append(specs, secretSpecs()...)
 	out := make([]detect.Detector, 0, len(specs))
