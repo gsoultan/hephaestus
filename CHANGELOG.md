@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.3.0 (unreleased)
+
+- **Secret verification** (`verify`, its own module and opt-in because it
+  makes network calls): checks found GitHub, GitLab, Slack, Stripe, OpenAI,
+  Anthropic, npm, Hugging Face, SendGrid and DigitalOcean credentials
+  against each provider's read-only "who am I" endpoint, and reports live,
+  invalid or unknown. Each credential is checked once; webhooks are never
+  called.
+- **OCR hook**: `WithOCR` reads text from images, from images inside Office
+  files and zips, and from scanned PDF pages, within `Budget.MaxImages`.
+  The `ocr` module adapts the Tesseract command line.
+- **LLM judge hook**: `WithJudge` sends findings in an uncertain confidence
+  band, with a short excerpt each, to a reviewer you provide. Calls are
+  bounded by `Budget.MaxJudgeCalls` and a timeout; failures leave the
+  findings as they were.
+- **ML hook** (`detect/ml`): adapts any named-entity model to detectors
+  (`ml.<model>.<label>`). No model ships with the engine.
+- **Person names**: `pii.person_name`, a given-name gazetteer next to words
+  such as "name", "patient" or "Dear" (55 detectors). Patterns can now be
+  scoped to lines with a support word, which keeps this cheap.
+
 ## v0.2.0 (unreleased)
 
 - **Bundle format v1 is frozen** ([spec](docs/bundle-format.md)). Bundles
