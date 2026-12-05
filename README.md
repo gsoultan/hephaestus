@@ -11,7 +11,7 @@ writes to disk. The server that distributes policies and collects events is a
 separate project.
 
 - Standard library only in the core module, no CGO, no `any` in exported APIs.
-- 43 built-in detectors, each with golden hit and miss tests.
+- 54 built-in detectors, each with golden hit and miss tests.
 - Every finding explains its confidence (regex, checksum, nearby words).
 - 64 KB scanned in about 2 ms on one core; a 1 KB prompt in about 20 µs.
 
@@ -120,7 +120,7 @@ budget.
 
 - **pci**: `pci.card_number`
 - **financial**: `financial.iban`, `financial.swift_bic`, `financial.us_routing_number`
-- **gov_id**: `gov_id.br_cpf`, `gov_id.ca_sin`, `gov_id.in_aadhaar`, `gov_id.sg_nric`, `gov_id.uk_nino`, `gov_id.us_itin`, `gov_id.us_ssn`
+- **gov_id**: `gov_id.au_tfn`, `gov_id.br_cpf`, `gov_id.ca_sin`, `gov_id.de_tax_id`, `gov_id.es_dni`, `gov_id.fr_nir`, `gov_id.id_nik`, `gov_id.in_aadhaar`, `gov_id.it_codice_fiscale`, `gov_id.jp_my_number`, `gov_id.kr_rrn`, `gov_id.mx_curp`, `gov_id.nl_bsn`, `gov_id.sg_nric`, `gov_id.uk_nino`, `gov_id.us_itin`, `gov_id.us_ssn`, `gov_id.za_id`
 - **pii**: `pii.date_of_birth`, `pii.email`, `pii.passport_number`, `pii.phone_number`
 - **network**: `network.ipv4_address`
 - **secret**: `secret.anthropic_api_key`, `secret.aws_access_key_id`, `secret.aws_secret_access_key`, `secret.azure_storage_key`, `secret.connection_string`, `secret.digitalocean_token`, `secret.generic_assignment`, `secret.github_fine_grained_token`, `secret.github_token`, `secret.gitlab_token`, `secret.google_api_key`, `secret.huggingface_token`, `secret.jwt`, `secret.mailgun_api_key`, `secret.npm_token`, `secret.openai_api_key`, `secret.private_key`, `secret.pypi_token`, `secret.sendgrid_api_key`, `secret.shopify_token`, `secret.slack_token`, `secret.slack_webhook`, `secret.square_token`, `secret.stripe_live_key`, `secret.telegram_bot_token`, `secret.twilio_api_key`, `secret.vault_token`
@@ -183,4 +183,4 @@ front end (such as a Rego or CEL importer) arrives.
 
 ## License
 
-Not chosen yet.
+Apache License 2.0. See [LICENSE](LICENSE).

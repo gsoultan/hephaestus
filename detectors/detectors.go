@@ -76,6 +76,27 @@ func digitsThen(check func([]byte) bool) func([]byte) bool {
 	}
 }
 
+// alnumThen returns a validator that drops separators, upper-cases letters
+// and applies check.
+func alnumThen(check func([]byte) bool) func([]byte) bool {
+	return func(m []byte) bool {
+		var buf [32]byte
+		out := buf[:0]
+		for _, c := range m {
+			switch {
+			case c >= 'a' && c <= 'z':
+				out = append(out, c-'a'+'A')
+			case c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+				out = append(out, c)
+			}
+			if len(out) == cap(buf) {
+				return false
+			}
+		}
+		return check(out)
+	}
+}
+
 var placeholders = [][]byte{
 	[]byte("example"), []byte("xxxx"), []byte("****"), []byte("${"), []byte("{{"),
 	[]byte("<"), []byte("your_"), []byte("your-"), []byte("changeme"), []byte("placeholder"),
