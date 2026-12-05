@@ -18,9 +18,10 @@ import (
 // sensitive value and its label on every line) up to 16 KiB.
 const latencyBudget = 10 * time.Millisecond
 
-// TestLatency measures scan latency percentiles by input size. It only
-// enforces the budget when BENCH_LATENCY=1, since the race detector and
-// shared CI machines make timings meaningless; CI runs it in its own job.
+// TestLatency measures scan latency percentiles by input size. It runs only
+// when asked (BENCH_LATENCY=1 enforces the budget, LATENCY_REPORT=FILE
+// writes the table), since the race detector and shared CI machines make
+// timings meaningless; CI runs it in its own job.
 func TestLatency(t *testing.T) {
 	eng, err := hephaestus.Compile(policy.Default())
 	if err != nil {
@@ -38,6 +39,9 @@ func TestLatency(t *testing.T) {
 		}
 	}
 	enforce := os.Getenv("BENCH_LATENCY") == "1"
+	if !enforce && os.Getenv("LATENCY_REPORT") == "" {
+		t.Skip("set BENCH_LATENCY=1 to enforce the budget, or LATENCY_REPORT=FILE to write a report")
+	}
 	var report strings.Builder
 	fmt.Fprintf(&report, "| text | input | runs | p50 | p95 | p99 | max |\n|---|---|---|---|---|---|---|\n")
 	for _, kind := range []struct {

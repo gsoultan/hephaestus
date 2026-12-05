@@ -216,6 +216,35 @@ func kv(r *rand.Rand, name, value string) (string, string, string) {
 }
 
 var gens = []gen{
+	{"pii.street_address",
+		func(r *rand.Rand) (string, string, string) {
+			return one(r, "ship to ", "billing address: ", "she lives at ", "alamat: "),
+				one(r,
+					fmt.Sprintf("%d %s %s", 1+r.IntN(9800), one(r, "Evergreen", "Maple", "Harbor View", "Oak Hill", "Church"), one(r, "Street", "Road", "Ave", "Lane", "Drive")),
+					fmt.Sprintf("%d %s Street, London %s", 1+r.IntN(300), one(r, "Baker", "Fleet", "Regent"), one(r, "NW1 6XE", "EC4A 2BB", "W1B 4DY")),
+					fmt.Sprintf("Jl. %s No. %d", one(r, "Sudirman", "Gatot Subroto", "Merdeka Barat"), 1+r.IntN(200)),
+					fmt.Sprintf("%sstraße %d, %d Berlin", one(r, "Haupt", "Linden", "Garten"), 1+r.IntN(120), 10115+r.IntN(900))),
+				""
+		},
+		func(r *rand.Rand) string {
+			return one(r, fmt.Sprintf("we drove %d miles on the highway", 10+r.IntN(500)),
+				fmt.Sprintf("Section %d of the road map", 1+r.IntN(9)), "jalan-jalan ke mall")
+		}},
+	{"health.condition",
+		func(r *rand.Rand) (string, string, string) {
+			return one(r, "patient diagnosed with ", "history of ", "she is being treated for "),
+				one(r, "type 2 diabetes", "HIV", "bipolar disorder", "breast cancer", "epilepsy", "major depressive disorder"), ""
+		},
+		func(r *rand.Rand) string {
+			return one(r, "a stroke of luck for the team", "the cancer of bureaucracy", "diabetes awareness week starts")
+		}},
+	{"health.icd10_code",
+		func(r *rand.Rand) (string, string, string) {
+			return one(r, "diagnosis ", "ICD-10 ", "dx "), one(r, "E11.9", "F32.1", "J45.909", "I10", "C50.912", "G40.909"), ""
+		},
+		func(r *rand.Rand) string {
+			return one(r, "room E11 on floor 2", "flight F32 delayed", "seat C50 by the window")
+		}},
 	{"pci.card_number",
 		func(r *rand.Rand) (string, string, string) {
 			return one(r, "Card: ", "paid with card ", "visa ", "charge the card "), groupCard(r, card(r)), one(r, " exp 09/28", "", " for the refund")

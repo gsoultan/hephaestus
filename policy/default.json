@@ -30,6 +30,13 @@
       "mask": "full"
     },
     {
+      "id": "redact-health-data",
+      "description": "Diagnoses, medical record numbers and provider IDs are masked everywhere.",
+      "when": { "detectors": ["category:health"] },
+      "action": "redact",
+      "mask": "full"
+    },
+    {
       "id": "tokenize-pii-in-ai-traffic",
       "description": "Personal data sent to AI models is replaced by stable tokens so prompts still make sense.",
       "when": {

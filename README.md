@@ -12,7 +12,7 @@ separate project; `hephaestusd` serves the engine over HTTP for callers that
 are not written in Go.
 
 - Standard library only in the core module, no CGO, no `any` in exported APIs.
-- 55 built-in detectors, each with golden hit and miss tests, plus exact
+- 60 built-in detectors, each with golden hit and miss tests, plus exact
   data match against your own records and fingerprints of your own
   documents and code.
 - Reads Word, Excel, PowerPoint, OpenDocument, PDF, zip, gzip and base64;
@@ -143,7 +143,8 @@ budget.
 - **pci**: `pci.card_number`
 - **financial**: `financial.iban`, `financial.swift_bic`, `financial.us_routing_number`
 - **gov_id**: `gov_id.au_tfn`, `gov_id.br_cpf`, `gov_id.ca_sin`, `gov_id.de_tax_id`, `gov_id.es_dni`, `gov_id.fr_nir`, `gov_id.id_nik`, `gov_id.in_aadhaar`, `gov_id.it_codice_fiscale`, `gov_id.jp_my_number`, `gov_id.kr_rrn`, `gov_id.mx_curp`, `gov_id.nl_bsn`, `gov_id.sg_nric`, `gov_id.uk_nino`, `gov_id.us_itin`, `gov_id.us_ssn`, `gov_id.za_id`
-- **pii**: `pii.date_of_birth`, `pii.email`, `pii.passport_number`, `pii.person_name`, `pii.phone_number`
+- **pii**: `pii.date_of_birth`, `pii.email`, `pii.passport_number`, `pii.person_name`, `pii.phone_number`, `pii.street_address` (English-speaking countries, Indonesia, Germany, the Netherlands, France, Spain, Italy)
+- **health**: `health.condition` (sensitive diagnoses next to clinical words), `health.icd10_code`, `health.medical_record_number`, `health.us_npi`
 - **network**: `network.ipv4_address`
 - **secret**: `secret.anthropic_api_key`, `secret.aws_access_key_id`, `secret.aws_secret_access_key`, `secret.azure_storage_key`, `secret.connection_string`, `secret.digitalocean_token`, `secret.generic_assignment`, `secret.github_fine_grained_token`, `secret.github_token`, `secret.gitlab_token`, `secret.google_api_key`, `secret.huggingface_token`, `secret.jwt`, `secret.mailgun_api_key`, `secret.npm_token`, `secret.openai_api_key`, `secret.private_key`, `secret.pypi_token`, `secret.sendgrid_api_key`, `secret.shopify_token`, `secret.slack_token`, `secret.slack_webhook`, `secret.square_token`, `secret.stripe_live_key`, `secret.telegram_bot_token`, `secret.twilio_api_key`, `secret.vault_token`
 

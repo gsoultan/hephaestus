@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/gsoultan/hephaestus/detect"
 	"github.com/gsoultan/hephaestus/detect/proximity"
@@ -58,8 +59,9 @@ type Spec struct {
 	// and the line after each. Use it for key = value shapes whose regex is
 	// expensive but whose key is an anchor.
 	LineScoped bool
-	// StartWord, with SupportScoped, tries the pattern only where a word
-	// it accepts begins, and only matches that begin there. It replaces a
+	// StartWord, with SupportScoped or LineScoped, tries the pattern only
+	// where a word (a run of ASCII letters and digits and non-ASCII
+	// characters) it accepts begins, and only matches that begin there. It replaces a
 	// regex search over the whole line with a cheap word check.
 	StartWord func(word []byte) bool
 }
@@ -69,7 +71,8 @@ type Detector struct {
 	spec         Spec
 	re           *regexp.Regexp
 	startRe      *regexp.Regexp // re anchored at the start, for StartWord
-	lineWords    [256][]string  // words that select lines, by first byte
+	lineWords    []lineWord     // words that select lines, for SupportScoped and LineScoped
+	lineMatcher  *Matcher       // finds lineWords
 	lowerAnchors [][]byte
 }
 
@@ -111,16 +114,29 @@ func New(s Spec) (*Detector, error) {
 	if s.SupportScoped {
 		for _, w := range s.Hint.Support {
 			if w != "" {
-				d.lineWords[w[0]] = append(d.lineWords[w[0]], w)
+				d.lineWords = append(d.lineWords, lineWord{w: string(Lower(nil, []byte(w))), left: true})
 			}
 		}
 	}
 	if s.LineScoped {
 		for _, a := range s.Anchors {
 			if a = string(Lower(nil, []byte(a))); a != "" {
-				d.lineWords[a[0]] = append(d.lineWords[a[0]], string(a))
+				// An anchor written with a leading space, such as " st",
+				// stands for that whole word.
+				lw := lineWord{w: a}
+				if t := strings.TrimLeft(a, " "); t != a && t != "" {
+					lw = lineWord{w: t, left: true, whole: true}
+				}
+				d.lineWords = append(d.lineWords, lw)
 			}
 		}
+	}
+	if len(d.lineWords) > 0 {
+		ws := make([]string, len(d.lineWords))
+		for i, w := range d.lineWords {
+			ws[i] = w.w
+		}
+		d.lineMatcher = NewMatcher(ws)
 	}
 	if s.StartWord != nil {
 		d.startRe = regexp.MustCompile(`^(?:` + s.Pattern + `)`)
@@ -157,7 +173,7 @@ func (d *Detector) Detect(ctx context.Context, doc *detect.Document, emit func(d
 	}
 	var lines [][2]int
 	if d.spec.SupportScoped || d.spec.LineScoped {
-		lines = wordLines(doc.Lower, &d.lineWords, d.spec.SupportScoped)
+		lines = wordLines(doc.Lower, d.lineMatcher, d.lineWords)
 		if len(lines) == 0 {
 			return
 		}
@@ -310,12 +326,12 @@ func isSpace(c byte) bool {
 func (d *Detector) detectWords(ctx context.Context, doc *detect.Document, from, to int, emit func(detect.Candidate)) {
 	text := doc.Text
 	for i := from; i < to; {
-		if !isLetter(text[i]) || i > from && isLetter(text[i-1]) {
+		if !isWordChar(text[i]) || i > from && isWordChar(text[i-1]) {
 			i++
 			continue
 		}
 		j := i
-		for j < to && isLetter(text[j]) {
+		for j < to && isWordChar(text[j]) {
 			j++
 		}
 		if !d.spec.StartWord(text[i:j]) {
@@ -344,47 +360,54 @@ func (d *Detector) detectWords(ctx context.Context, doc *detect.Document, from, 
 	}
 }
 
-func isLetter(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'z' }
+// isWordChar reports whether c belongs to a word for StartWord: an ASCII
+// letter or digit, or any byte of a non-ASCII character.
+func isWordChar(c byte) bool {
+	return c|0x20 >= 'a' && c|0x20 <= 'z' || c >= '0' && c <= '9' || c >= 0x80
+}
+
+// lineWord is a word that selects lines for SupportScoped and LineScoped.
+type lineWord struct {
+	w     string
+	left  bool // needs a word boundary on its left
+	whole bool // and on its right
+}
 
 // wordLines returns the merged, ordered ranges made of each line that holds
-// one of the words (at a word boundary on its left, if boundary is set) and
-// the line after it. It makes one pass over the text.
-func wordLines(lower []byte, byFirst *[256][]string, boundary bool) [][2]int {
+// one of the words and the line after it. It makes one pass over the text.
+func wordLines(lower []byte, m *Matcher, words []lineWord) [][2]int {
 	var out [][2]int
-	for at := 0; at < len(lower); at++ {
-		ws := byFirst[lower[at]]
-		if ws == nil || boundary && at > 0 && isWordByte(lower[at-1]) {
-			continue
-		}
-		hit := false
-		for _, w := range ws {
-			if bytes.HasPrefix(lower[at:], []byte(w)) {
-				hit = true
-				break
+	st := int32(0)
+	for i := 0; i < len(lower); i++ {
+		st = m.next[st][lower[i]]
+		for _, pi := range m.out[st] {
+			e := words[pi]
+			at, end := i+1-len(e.w), i+1
+			if e.left && at > 0 && isWordByte(lower[at-1]) {
+				continue
 			}
-		}
-		if !hit {
-			continue
-		}
-		lo := bytes.LastIndexByte(lower[:at], '\n') + 1
-		hi := len(lower)
-		if j := bytes.IndexByte(lower[at:], '\n'); j >= 0 {
-			hi = at + j + 1
-			if k := bytes.IndexByte(lower[hi:], '\n'); k >= 0 {
-				hi += k
+			if e.whole && end < len(lower) && isWordByte(lower[end]) {
+				continue
+			}
+			lo := bytes.LastIndexByte(lower[:at], '\n') + 1
+			hi := len(lower)
+			next := len(lower)
+			if j := bytes.IndexByte(lower[end:], '\n'); j >= 0 {
+				next = end + j // this line's newline
+				hi = next + 1
+				if k := bytes.IndexByte(lower[hi:], '\n'); k >= 0 {
+					hi += k
+				} else {
+					hi = len(lower)
+				}
+			}
+			if n := len(out); n > 0 && lo <= out[n-1][1] {
+				out[n-1][1] = max(out[n-1][1], hi)
 			} else {
-				hi = len(lower)
+				out = append(out, [2]int{lo, hi})
 			}
-		}
-		if n := len(out); n > 0 && lo <= out[n-1][1] {
-			out[n-1][1] = max(out[n-1][1], hi)
-		} else {
-			out = append(out, [2]int{lo, hi})
-		}
-		// Continue on the line after this one: it may hold a label too.
-		if j := bytes.IndexByte(lower[at:], '\n'); j >= 0 {
-			at += j
-		} else {
+			// Continue on the next line: it may hold a word too.
+			i, st = next, 0
 			break
 		}
 	}

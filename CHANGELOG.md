@@ -2,6 +2,13 @@
 
 ## v1.0.0 (unreleased)
 
+- **Addresses and health data**: `pii.street_address` and a new `health`
+  category with `health.condition`, `health.icd10_code`,
+  `health.medical_record_number` and `health.us_npi` (60 detectors). The
+  default policy masks health data everywhere (`redact-health-data`).
+- Line selection for scoped detectors uses an Aho-Corasick pass, and
+  anchors written with a leading space match whole words.
+
 - **API freeze**: [what is stable](docs/api-stability.md) under semantic
   versioning from this release.
 - **`hephaestusd`**: an HTTP sidecar with scan, streaming scan, redact,

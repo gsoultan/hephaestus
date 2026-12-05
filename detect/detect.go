@@ -20,6 +20,7 @@ const (
 	CategorySecret  Category = "secret"
 	CategoryGovID   Category = "gov_id"
 	CategoryNetwork Category = "network"
+	CategoryHealth  Category = "health"
 	CategoryCustom  Category = "custom"
 	// CategoryEDM is for exact data match detectors, which find values from
 	// an organisation's own records.
