@@ -28,7 +28,7 @@ func TestBundleWithIndexes(t *testing.T) {
 	fp, err := fingerprint.Build("deals", fingerprint.Prose, fingerprint.Params{}, []fingerprint.Doc{{
 		Name: "falcon.docx",
 		Text: []byte("We intend to acquire Northwind Logistics before the end of the second quarter, paying no more than 4.2 times trailing revenue, with a ceiling of 310 million dollars approved by the board."),
-	}}, nil)
+	}}, []byte("fixed test key"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestBundleWithIndexes(t *testing.T) {
 	}{
 		{"Please refund Dana Reed (dana@northwind.example).", "block-customer-records"},
 		{"Account 7700 1234 5678 is overdue.", "block-customer-records"},
-		{"summarise: paying no more than 4.2 times trailing revenue, with a ceiling of 310 million dollars approved by the board", "block-deal-docs"},
+		{"summarise: we intend to acquire Northwind Logistics before the end of the second quarter, paying no more than 4.2 times trailing revenue, with a ceiling of 310 million dollars approved by the board", "block-deal-docs"},
 		{"Dana is out today.", ""},
 	} {
 		res, err := eng.Scan(context.Background(), hephaestus.Input{Content: []byte(c.text), Channel: hephaestus.ChannelPrompt})

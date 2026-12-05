@@ -77,10 +77,12 @@ func (d *Detector) Detect(ctx context.Context, doc *detect.Document, emit func(d
 		}
 		group := ms[i:j]
 		i = j
-		if len(distinct) < d.opt.MinMatches {
+		di := group[0].doc
+		// A short document may have fewer fingerprints than MinMatches;
+		// matching all of them is enough.
+		if len(distinct) < min(d.opt.MinMatches, max(1, d.x.counts[di])) {
 			continue
 		}
-		di := group[0].doc
 		coverage := float32(len(distinct)) / float32(max(1, d.x.counts[di]))
 		conf := min(0.99, 0.6+0.05*float32(len(distinct)))
 		ev := []detect.Evidence{{
