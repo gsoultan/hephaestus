@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"time"
 
@@ -28,6 +27,9 @@ type Budget struct {
 	MaxDecoded int
 	// MaxDuration stops the scan between detectors. Zero means no limit.
 	MaxDuration time.Duration
+	// MaxStreamBytes is the most ScanReader reads from a text stream, which
+	// it scans in chunks without holding it all in memory. Zero means 1 GiB.
+	MaxStreamBytes int64
 }
 
 // Option configures Compile.
@@ -82,6 +84,9 @@ func Compile(p policy.Policy, opts ...Option) (*Engine, error) {
 	}
 	if cfg.budget.MaxBytes <= 0 {
 		cfg.budget.MaxBytes = 16 << 20
+	}
+	if cfg.budget.MaxStreamBytes <= 0 {
+		cfg.budget.MaxStreamBytes = 1 << 30
 	}
 	if cfg.budget.MaxDecoded <= 0 {
 		cfg.budget.MaxDecoded = extract.DefaultLimits.MaxDecoded
@@ -155,52 +160,82 @@ func (e *Engine) Scan(ctx context.Context, in Input) (Result, error) {
 	}
 	res.Trace.Bytes = len(content)
 
-	segs, err := extract.Segments(content, in.MediaType, extract.Limits{MaxDecoded: e.cfg.budget.MaxDecoded})
+	segs, err := e.segments(content, in.MediaType)
+	if err != nil {
+		return Result{}, err
+	}
+	s := e.newScanner(start)
+	found, err := s.run(ctx, segs, &res)
+	if err != nil {
+		return Result{}, err
+	}
+	e.decide(&res, dedupe(found), in)
+	res.Trace.Duration = time.Since(start)
+	return res, nil
+}
+
+func (e *Engine) segments(content []byte, mediaType string) ([]extract.Segment, error) {
+	segs, err := extract.Segments(content, mediaType, extract.Limits{MaxDecoded: e.cfg.budget.MaxDecoded})
 	if err != nil {
 		if errors.Is(err, extract.ErrUnsupported) {
-			return Result{}, newError(CodeUnsupportedMedia, fmt.Sprintf("media type %q", in.MediaType), err)
+			return nil, newError(CodeUnsupportedMedia, fmt.Sprintf("media type %q", mediaType), err)
 		}
-		return Result{}, newError(CodeInvalidInput, "extract content", err)
+		return nil, newError(CodeInvalidInput, "extract content", err)
 	}
-	res.Trace.Segments = len(segs)
+	return segs, nil
+}
 
-	var deadline time.Time
+// scanner holds the per-scan buffers, reused across segments and chunks.
+type scanner struct {
+	e        *Engine
+	deadline time.Time
+	active   []bool
+	hit      []bool
+	lower    []byte
+	regions  [][2]int
+	segBase  int // added to segment indexes, so chunks never share one
+}
+
+func (e *Engine) newScanner(start time.Time) *scanner {
+	s := &scanner{e: e, active: make([]bool, len(e.detectors)), hit: make([]bool, e.matcher.Len())}
 	if e.cfg.budget.MaxDuration > 0 {
-		deadline = start.Add(e.cfg.budget.MaxDuration)
+		s.deadline = start.Add(e.cfg.budget.MaxDuration)
 	}
-	run := make([]bool, len(e.detectors))
-	hit := make([]bool, e.matcher.Len())
-	var lowerBuf []byte
-	var regions [][2]int
-	var found []Finding
+	return s
+}
 
-scan:
+// run detects in every segment. It sets res.Partial if the time budget
+// runs out and counts work in res.Trace.
+func (s *scanner) run(ctx context.Context, segs []extract.Segment, res *Result) ([]Finding, error) {
+	e := s.e
+	var found []Finding
+	res.Trace.Segments += len(segs)
 	for si, seg := range segs {
-		lowerBuf = pattern.Lower(lowerBuf, seg.Text)
-		regions = pattern.Regions(regions[:0], seg.Text)
-		doc := detect.Document{Text: seg.Text, Lower: lowerBuf, Regions: regions, RegionsReady: true}
-		clear(run)
-		clear(hit)
+		s.lower = pattern.Lower(s.lower, seg.Text)
+		s.regions = pattern.Regions(s.regions[:0], seg.Text)
+		doc := detect.Document{Text: seg.Text, Lower: s.lower, Regions: s.regions, RegionsReady: true}
+		clear(s.active)
+		clear(s.hit)
 		for _, i := range e.always {
-			run[i] = true
+			s.active[i] = true
 		}
-		e.matcher.Scan(seg.Text, hit)
-		for ai, ok := range hit {
+		e.matcher.Scan(seg.Text, s.hit)
+		for ai, ok := range s.hit {
 			if ok {
-				run[e.owner[ai]] = true
+				s.active[e.owner[ai]] = true
 			}
 		}
 		for i, d := range e.detectors {
-			if !run[i] {
+			if !s.active[i] {
 				res.Trace.DetectorsSkipped++
 				continue
 			}
 			if err := ctx.Err(); err != nil {
-				return Result{}, newError(CodeCanceled, "scan canceled", err)
+				return nil, newError(CodeCanceled, "scan canceled", err)
 			}
-			if !deadline.IsZero() && time.Now().After(deadline) {
+			if !s.deadline.IsZero() && time.Now().After(s.deadline) {
 				res.Partial = true
-				break scan
+				return found, nil
 			}
 			res.Trace.DetectorsRun++
 			d.Detect(ctx, &doc, func(c detect.Candidate) {
@@ -217,14 +252,18 @@ scan:
 					f.Span = Span{seg.Start, seg.End}
 					f.Encoded = true
 					f.Location = seg.Location
-					f.seg, f.inner = si, Span{c.Start, c.End}
+					f.seg, f.inner = s.segBase+si, Span{c.Start, c.End}
 				}
 				found = append(found, f)
 			})
 		}
 	}
+	s.segBase += len(segs)
+	return found, nil
+}
 
-	found = dedupe(found)
+// decide applies the policy to deduplicated findings.
+func (e *Engine) decide(res *Result, found []Finding, in Input) {
 	hits := make([]policy.Hit, len(found))
 	for i, f := range found {
 		hits[i] = policy.Hit{Detector: f.Detector, Category: f.Category, Confidence: f.Confidence}
@@ -241,20 +280,6 @@ scan:
 	}
 	res.Verdict = dec.Action
 	res.Rules = dec.Rules
-	res.Trace.Duration = time.Since(start)
-	return res, nil
-}
-
-// ScanReader reads up to the budget's MaxBytes from r and scans it. Content
-// beyond the budget is not read and Result.Partial is set. Chunked streaming
-// scans are planned for v0.2.
-func (e *Engine) ScanReader(ctx context.Context, r io.Reader, in Input) (Result, error) {
-	buf, err := io.ReadAll(io.LimitReader(r, int64(e.cfg.budget.MaxBytes)+1))
-	if err != nil {
-		return Result{}, newError(CodeInvalidInput, "read content", err)
-	}
-	in.Content = buf
-	return e.Scan(ctx, in)
 }
 
 // Redact returns in.Content with every finding that the result marks for
